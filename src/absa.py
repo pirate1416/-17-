@@ -45,6 +45,16 @@ _ADD3 = {
 _REMOVE3 = {"사운드": ["소리"], "가격": ["세일"]}
 ASPECT_KEYWORDS_V3 = {a: [w for w in ws if w not in _REMOVE3.get(a, [])] + _ADD3.get(a, [])
                       for a, ws in ASPECT_KEYWORDS.items()}
+# 데모용 사전: v3 + 평가용 리뷰에서 배운 단어. 시스템은 좋아지지만 평가용 리뷰를 봤으므로 점수 측정에는 쓰지 않는다
+_ADD_DEMO = {
+    "게임성": ["점프", "액션", "플탐", "벨런스", "무기", "퀘스트"],
+    "가격": ["원짜리", "만원", "천원"],
+    "최적화": ["팅기", "리셋"],
+}
+ASPECT_KEYWORDS_DEMO = {a: ws + _ADD_DEMO.get(a, []) for a, ws in ASPECT_KEYWORDS_V3.items()}
+DEMO = "demo"
+MERGE_MAX_LEN = 14  # 이 길이 이하의 짧은 절은 다음 절과 붙여서 감정을 판정한다 (개발용 리뷰로 고른 값)
+
 # '다이렉트'의 '렉'처럼 다른 단어 속 키워드가 잘못 걸리는 경우를 미리 지운다
 _FALSE_HITS = re.compile(r"다이렉트|디렉터|디렉션")
 
@@ -78,11 +88,11 @@ def split_clauses(review: str) -> list[str]:
 
 def tag_aspects(clause: str, version: int = 3) -> list[str]:
     """절에 걸린 측면을 모두 반환한다 (없으면 빈 리스트)."""
-    kw = {1: ASPECT_KEYWORDS_V1, 2: ASPECT_KEYWORDS, 3: ASPECT_KEYWORDS_V3}[version]
-    if version == 3:
+    kw = {1: ASPECT_KEYWORDS_V1, 2: ASPECT_KEYWORDS, 3: ASPECT_KEYWORDS_V3, DEMO: ASPECT_KEYWORDS_DEMO}[version]
+    if version in (3, DEMO):
         clause = _FALSE_HITS.sub(" ", clause)
     found = [a for a, words in kw.items() if any(w in clause for w in words)]
-    if version >= 2 and "가격" not in found and _PRICE_RE.search(clause):
+    if version != 1 and "가격" not in found and _PRICE_RE.search(clause):
         found.append("가격")
     return found
 
@@ -137,27 +147,38 @@ class SentimentModel:
         return out
 
 
-def analyze_review(review: str, model: SentimentModel) -> list[dict]:
+def sentiment_inputs(clauses: list[str]) -> list[str]:
+    """감정 판정용 입력: 짧은 절은 다음 절과 붙이고, 끝 어미를 정규화한다."""
+    out = []
+    for i, c in enumerate(clauses):
+        t = c + " " + clauses[i + 1] if len(c) <= MERGE_MAX_LEN and i + 1 < len(clauses) else c
+        out.append(normalize_clause(t))
+    return out
+
+
+def analyze_review(review: str, model: SentimentModel, version=DEMO) -> list[dict]:
     """리뷰 하나 → [{clause, aspects, positive_prob, sentiment}, ...]"""
     clauses = split_clauses(review)
     if not clauses:
         return []
-    probs = model.positive_prob([normalize_clause(c) for c in clauses])
-    return [{"clause": c, "aspects": tag_aspects(c), "positive_prob": round(p, 3),
+    probs = model.positive_prob(sentiment_inputs(clauses))
+    return [{"clause": c, "aspects": tag_aspects(c, version), "positive_prob": round(p, 3),
              "sentiment": "긍정" if p >= 0.5 else "부정"} for c, p in zip(clauses, probs)]
 
 
-def aggregate(reviews: list[str], model: SentimentModel) -> dict:
+def aggregate(reviews: list[str], model: SentimentModel, version=DEMO) -> dict:
     """여러 리뷰 → 측면별 {언급 수, 긍정 수, 긍정 비율}"""
-    clauses = []
+    clauses, inputs = [], []
     for r in reviews:
-        for c in split_clauses(r):
-            if tag_aspects(c):
+        cs = split_clauses(r)
+        for c, t in zip(cs, sentiment_inputs(cs)):
+            if tag_aspects(c, version):
                 clauses.append(c)
-    probs = model.positive_prob([normalize_clause(c) for c in clauses]) if clauses else []
+                inputs.append(t)
+    probs = model.positive_prob(inputs) if inputs else []
     stat = defaultdict(lambda: {"mentions": 0, "positive": 0})
     for c, p in zip(clauses, probs):
-        for a in tag_aspects(c):
+        for a in tag_aspects(c, version):
             stat[a]["mentions"] += 1
             stat[a]["positive"] += int(p >= 0.5)
     return {a: {**s, "positive_ratio": round(s["positive"] / s["mentions"], 3)}
