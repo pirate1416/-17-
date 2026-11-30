@@ -5,6 +5,7 @@ Colab (T4 GPU) 실행:
 """
 import argparse
 import json
+import math
 import os
 
 import numpy as np
@@ -56,7 +57,7 @@ def main():
         per_device_eval_batch_size=args.bs * 2,
         learning_rate=5e-5,
         weight_decay=0.01,
-        warmup_ratio=0.06,
+        warmup_steps=int(math.ceil(len(train_ds) / args.bs) * args.epochs * 0.06),
         eval_strategy="epoch",
         save_strategy="epoch",
         save_total_limit=1,

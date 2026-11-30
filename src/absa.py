@@ -6,7 +6,8 @@ import re
 from collections import defaultdict
 
 # (2) 측면별 키워드 사전 — 정답 라벨이 없는 측면 분류를 규칙으로 대신한다
-ASPECT_KEYWORDS = {
+# v1: 처음 만든 사전
+ASPECT_KEYWORDS_V1 = {
     "그래픽": ["그래픽", "작화", "일러", "비주얼", "아트", "텍스처", "그림체", "화질", "해상도",
              "도트", "연출", "애니메이션", "모델링", "색감", "풍경", "배경"],
     "스토리": ["스토리", "엔딩", "캐릭터", "서사", "전개", "세계관", "대사", "결말", "시나리오",
@@ -20,6 +21,22 @@ ASPECT_KEYWORDS = {
     "사운드": ["사운드", "음악", "브금", "bgm", "BGM", "ost", "OST", "효과음", "성우", "더빙", "목소리"],
     "번역": ["번역", "한글", "자막", "현지화", "오역", "한국어", "한패", "패치"],
 }
+
+# v2: 개발용 절반(리뷰 0~29)의 오류만 보고 보강한 사전 — 평가용 절반은 보지 않았다
+_ADD = {
+    "그래픽": ["디자인", "재현"],
+    "게임성": ["코인", "키보드", "패드", "서브퀘", "퀘스트", "AI", "Ai", "매칭", "봇", "키셋팅", "키세팅",
+             "점프", "속도감", "슈팅", "기믹", "컨셉", "액션", "멀티", "협동", "지겨", "루즈", "플탐",
+             "벨런스", "무기", "맵", "스킬", "진행"],
+    "가격": ["돈주고", "사기엔", "아깝", "아까운", "원짜리", "만원", "천원"],
+    "최적화": ["실행", "초기화", "껴서", "끼는", "팅기", "리셋", "패치해"],
+    "사운드": ["노래", "소리"],
+}
+_REMOVE = {"스토리": ["캐릭터", "엔딩"], "가격": ["환불", "유료"], "번역": ["패치"]}
+ASPECT_KEYWORDS = {a: [w for w in ws if w not in _REMOVE.get(a, [])] + _ADD.get(a, [])
+                   for a, ws in ASPECT_KEYWORDS_V1.items()}
+# "8600원", "4만원" 같은 금액 표현은 정규식으로 가격에 잡는다
+_PRICE_RE = re.compile(r"\d[\d,]*\s*(만\s*)?원")
 ASPECTS = list(ASPECT_KEYWORDS)
 
 # (1) 칭찬과 불만이 바뀌는 연결 어미·접속사·문장부호에서 절을 나눈다
@@ -46,9 +63,13 @@ def split_clauses(review: str) -> list[str]:
     return out
 
 
-def tag_aspects(clause: str) -> list[str]:
+def tag_aspects(clause: str, version: int = 2) -> list[str]:
     """절에 걸린 측면을 모두 반환한다 (없으면 빈 리스트)."""
-    return [a for a, words in ASPECT_KEYWORDS.items() if any(w in clause for w in words)]
+    kw = ASPECT_KEYWORDS if version == 2 else ASPECT_KEYWORDS_V1
+    found = [a for a, words in kw.items() if any(w in clause for w in words)]
+    if version == 2 and "가격" not in found and _PRICE_RE.search(clause):
+        found.append("가격")
+    return found
 
 
 class SentimentModel:
