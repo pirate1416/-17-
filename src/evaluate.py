@@ -32,6 +32,37 @@ def aspect_scores(rows, version):
     return {"micro": micro, "per_aspect": {a: prf(*v) for a, v in per.items()}}
 
 
+def pair_eval(rows, model, version=2):
+    """리뷰 단위 (측면, 감정) 쌍 채점 + 오답 원인 분류."""
+    from collections import defaultdict
+    probs = model.positive_prob([normalize_clause(r["clause"]) for r in rows])
+    gold, pred = defaultdict(set), defaultdict(set)
+    for r, p in zip(rows, probs):
+        rid = r["rid"]
+        if r["gold_sentiment"] in ("P", "N"):
+            for a in filter(None, r["gold_aspects"].split(",")):
+                gold[rid].add((a, r["gold_sentiment"]))
+        for a in tag_aspects(r["clause"], version):
+            pred[rid].add((a, "P" if p >= 0.5 else "N"))
+    tp = fp = fn = 0
+    cause = {"측면_놓침": 0, "감정_반대": 0, "없는_측면": 0}
+    examples = []
+    for rid in set(gold) | set(pred):
+        g, s = gold[rid], pred[rid]
+        tp += len(g & s); fp += len(s - g); fn += len(g - s)
+        g_asp, s_asp = {a for a, _ in g}, {a for a, _ in s}
+        for a, sent in g - s:
+            cause["감정_반대" if a in s_asp else "측면_놓침"] += 1
+        for a, sent in s - g:
+            if a not in g_asp:
+                cause["없는_측면"] += 1
+    p_ = tp / (tp + fp) if tp + fp else 0
+    r_ = tp / (tp + fn) if tp + fn else 0
+    return {"reviews": len(set(gold) | set(pred)), "gold_pairs": tp + fn, "pred_pairs": tp + fp, "correct": tp,
+            "precision": round(p_, 3), "recall": round(r_, 3),
+            "f1": round(2 * p_ * r_ / (p_ + r_), 3) if p_ + r_ else 0.0, "error_causes": cause}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="outputs")
@@ -74,7 +105,11 @@ def main():
                              "gold": r["gold_sentiment"], "pos_prob": round(p, 3)}
                             for r, p, g in zip(target, probs, gold) if (p >= 0.5) != g]
 
-    print(json.dumps({k: v for k, v in res.items() if k != "clause_errors"}, ensure_ascii=False, indent=2))
+    # (4) 메인 지표: 리뷰마다 사람이 찾은 (측면, 긍정/부정) 쌍을 시스템이 얼마나 똑같이 찾는가
+    #     평가용 리뷰만, 판단 불가(U) 절은 제외. 사람이 중립(X)이라 한 절에서 시스템이 칭찬/불만을 내면 오답.
+    res["pair"] = pair_eval([r for r in test if r["gold_sentiment"] != "U"], model)
+
+    print(json.dumps({k: v for k, v in res.items() if k not in ("clause_errors",)}, ensure_ascii=False, indent=2))
     print("\n틀린 절:")
     for e in res["clause_errors"]:
         print(f"  [{e['gold']}] {e['pos_prob']:.2f}  {e['clause']}  →  {e['normalized']}")
