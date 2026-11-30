@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 
 # (2) 측면별 키워드 사전 — 정답 라벨이 없는 측면 분류를 규칙으로 대신한다
-# v1: 처음 만든 사전
+# 기본 사전(v1): 처음 만든 사전
 ASPECT_KEYWORDS_V1 = {
     "그래픽": ["그래픽", "작화", "일러", "비주얼", "아트", "텍스처", "그림체", "화질", "해상도",
              "도트", "연출", "애니메이션", "모델링", "색감", "풍경", "배경"],
@@ -22,38 +22,30 @@ ASPECT_KEYWORDS_V1 = {
     "번역": ["번역", "한글", "자막", "현지화", "오역", "한국어", "한패", "패치"],
 }
 
-# v2: 개발용 절반(리뷰 0~29)의 오류만 보고 보강한 사전 — 평가용 절반에서 온 단어는 제외
-#     (처음엔 평가용 리뷰의 단어 10개가 섞여 있었다: 팅기·리셋·플탐·점프·무기·벨런스·액션·퀘스트·만원·천원 → 제거)
+# 보강 사전(최종): 사람이 만든 정답 중 개발용 리뷰(0~29)의 오류만 보고 보강 — 평가용 리뷰(30~59)는 보지 않았다
+#   · 라벨링 기준 반영: 게임성 = 게임 자체의 재미·총평까지 포함 (재미·명작·망겜 ...)
+#   · 금액 표현("8600원", "4만원")은 아래 정규식으로 가격에 잡는다
 _ADD = {
     "그래픽": ["디자인", "재현"],
     "게임성": ["코인", "키보드", "패드", "서브퀘", "AI", "Ai", "매칭", "봇", "키셋팅", "키세팅",
-             "속도감", "슈팅", "기믹", "컨셉", "멀티", "협동", "지겨", "루즈", "맵", "스킬", "진행"],
-    "가격": ["돈주고", "사기엔", "아깝", "아까운"],
+             "속도감", "슈팅", "기믹", "컨셉", "멀티", "협동", "지겨", "루즈", "맵", "스킬", "진행",
+             "재미", "재밌", "재밋", "잼", "망겜", "갓겜", "명작", "플레이", "즐기", "즐겼", "게임 자체",
+             "새롭", "참신", "팀짜", "슈터", "FPS", "fps", "파쿠르", "RPG", "로그라이크", "메트로바니아", "장르"],
+    "가격": ["돈주고", "사기엔", "아깝", "아까운", "아까워", "지르는"],
     "최적화": ["실행", "초기화", "껴서", "끼는", "패치해"],
     "사운드": ["노래"],
 }
-_REMOVE = {"스토리": ["캐릭터", "엔딩"], "가격": ["환불", "유료"], "번역": ["패치"]}
+_REMOVE = {"스토리": ["캐릭터", "엔딩"], "가격": ["환불", "유료", "세일"], "번역": ["패치"]}
 ASPECT_KEYWORDS = {a: [w for w in ws if w not in _REMOVE.get(a, [])] + _ADD.get(a, [])
                    for a, ws in ASPECT_KEYWORDS_V1.items()}
-# v3: 사람이 만든 정답(개발용 리뷰 0~29)의 오류만 보고 보강 — 평가용 리뷰는 보지 않았다
-#     게임성 = 게임 자체의 재미·총평까지 포함한다는 라벨링 기준을 사전에 반영
-_ADD3 = {
-    "게임성": ["재미", "재밌", "재밋", "잼", "망겜", "갓겜", "명작", "플레이", "즐기", "즐겼", "게임 자체",
-             "새롭", "참신", "팀짜", "슈터", "FPS", "fps", "파쿠르", "RPG", "로그라이크", "메트로바니아", "장르"],
-    "가격": ["아까워", "지르는"],
-}
-_REMOVE3 = {"사운드": ["소리"], "가격": ["세일"]}
-ASPECT_KEYWORDS_V3 = {a: [w for w in ws if w not in _REMOVE3.get(a, [])] + _ADD3.get(a, [])
-                      for a, ws in ASPECT_KEYWORDS.items()}
-# 데모용 사전: v3 + 평가용 리뷰에서 배운 단어. 시스템은 좋아지지만 평가용 리뷰를 봤으므로 점수 측정에는 쓰지 않는다
+# 데모용 사전: 최종 사전 + 평가용 리뷰에서 배운 단어. 시스템은 좋아지지만 평가용 리뷰를 봤으므로 점수 측정에는 쓰지 않는다
 _ADD_DEMO = {
     "게임성": ["점프", "액션", "플탐", "벨런스", "무기", "퀘스트"],
     "가격": ["원짜리", "만원", "천원"],
     "최적화": ["팅기", "리셋"],
 }
-ASPECT_KEYWORDS_DEMO = {a: ws + _ADD_DEMO.get(a, []) for a, ws in ASPECT_KEYWORDS_V3.items()}
+ASPECT_KEYWORDS_DEMO = {a: ws + _ADD_DEMO.get(a, []) for a, ws in ASPECT_KEYWORDS.items()}
 DEMO = "demo"
-MERGE_MAX_LEN = 0  # 짧은 절 병합(실험 B)은 채택하지 않음: 대비 문장("예쁜데 / 떨어지고")의 감정을 뒤집는 부작용. 0 = 병합 끔
 
 # '다이렉트'의 '렉'처럼 다른 단어 속 키워드가 잘못 걸리는 경우를 미리 지운다
 _FALSE_HITS = re.compile(r"다이렉트|디렉터|디렉션")
@@ -87,10 +79,10 @@ def split_clauses(review: str) -> list[str]:
     return out
 
 
-def tag_aspects(clause: str, version: int = 3) -> list[str]:
-    """절에 걸린 측면을 모두 반환한다 (없으면 빈 리스트)."""
-    kw = {1: ASPECT_KEYWORDS_V1, 2: ASPECT_KEYWORDS, 3: ASPECT_KEYWORDS_V3, DEMO: ASPECT_KEYWORDS_DEMO}[version]
-    if version in (3, DEMO):
+def tag_aspects(clause: str, version=2) -> list[str]:
+    """절에 걸린 측면을 모두 반환한다 (없으면 빈 리스트). version: 1 = 기본 사전, 2 = 보강 사전(최종), "demo" = 데모용"""
+    kw = {1: ASPECT_KEYWORDS_V1, 2: ASPECT_KEYWORDS, DEMO: ASPECT_KEYWORDS_DEMO}[version]
+    if version != 1:
         clause = _FALSE_HITS.sub(" ", clause)
     found = [a for a, words in kw.items() if any(w in clause for w in words)]
     if version != 1 and "가격" not in found and _PRICE_RE.search(clause):
@@ -149,12 +141,8 @@ class SentimentModel:
 
 
 def sentiment_inputs(clauses: list[str]) -> list[str]:
-    """감정 판정용 입력: 끝 어미를 정규화한다. (MERGE_MAX_LEN > 0이면 짧은 절을 다음 절과 붙임)"""
-    out = []
-    for i, c in enumerate(clauses):
-        t = c + " " + clauses[i + 1] if len(c) <= MERGE_MAX_LEN and i + 1 < len(clauses) else c
-        out.append(normalize_clause(t))
-    return out
+    """감정 판정용 입력: 절 끝 어미를 정규화한다."""
+    return [normalize_clause(c) for c in clauses]
 
 
 def analyze_review(review: str, model: SentimentModel, version=DEMO) -> list[dict]:
