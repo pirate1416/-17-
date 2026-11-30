@@ -1,10 +1,10 @@
 """평가 (발표 수치를 모두 여기서 재현한다).
 
-  (1) 리뷰 감정 분류: BiLSTM(참조 코드) vs KcELECTRA — 같은 테스트셋 24,974건
-  (2) 절 감정 정확도: 어미 정규화 전/후 — 사람 정답 절 142개
-  (3) 메인 지표: 리뷰마다 사람이 찾은 (측면, 긍정/부정) 쌍을 시스템이 얼마나 똑같이 찾는가
+  (1) 감정 모듈 확인: KcELECTRA 테스트 정확도 (리뷰 24,974건)
+  (2) 메인 지표: 리뷰마다 사람이 찾은 (측면, 긍정/부정) 쌍을 시스템이 얼마나 똑같이 찾는가
+      + 측면만 맞았나(감정 무시)도 함께 본다
       평가용 리뷰 30~59번만 사용 (0~29번은 사전·규칙을 고치는 데 썼으므로 제외)
-      단계별: 기본 → 측면 사전 보강 → 절 나누기 개선(최종)
+      단계별: 기본 → ① 어미 정규화 → ② 측면 사전 보강 → ③ 절 나누기 개선(최종)
 
     python src/evaluate.py --out /content/drive/MyDrive/steam_absa
 """
@@ -51,16 +51,19 @@ def load_gold():
     return rows, reviews, pairs
 
 
-def pair_eval(reviews, gold, model, splitter, version):
+def pair_eval(reviews, gold, model, splitter, version, normalize=True):
     rids = [i for i in reviews if i > DEV_MAX_RID]
     segs = {i: splitter(reviews[i]) for i in rids}
     flat = [s for i in rids for s in segs[i]]
-    probs = dict(zip(flat, model.positive_prob([normalize_clause(s) for s in flat])))
+    probs = dict(zip(flat, model.positive_prob([normalize_clause(s) if normalize else s for s in flat])))
     tp = fp = fn = 0
+    atp = afp = afn = 0  # 측면만 (감정 무시)
     cause = {"측면_놓침": 0, "감정_반대": 0, "없는_측면": 0}
     for i in rids:
         pred = {(a, "P" if probs[s] >= 0.5 else "N") for s in segs[i] for a in tag_aspects(s, version)}
         g = gold[i]
+        ga_, pa_ = {a for a, _ in g}, {a for a, _ in pred}
+        atp += len(ga_ & pa_); afp += len(pa_ - ga_); afn += len(ga_ - pa_)
         tp += len(g & pred); fp += len(pred - g); fn += len(g - pred)
         pa, ga = {a for a, _ in pred}, {a for a, _ in g}
         for a, _ in g - pred:
@@ -68,7 +71,9 @@ def pair_eval(reviews, gold, model, splitter, version):
         cause["없는_측면"] += sum(a not in ga for a, _ in pred - g)
     p, r = tp / (tp + fp), tp / (tp + fn)
     return {"correct": tp, "pred_pairs": tp + fp, "gold_pairs": tp + fn, "precision": round(p, 3),
-            "recall": round(r, 3), "f1": round(2 * p * r / (p + r), 3), "error_causes": cause}
+            "recall": round(r, 3), "f1": round(2 * p * r / (p + r), 3), "error_causes": cause,
+            "aspect_only": {"correct": atp, "pred": atp + afp, "gold": atp + afn,
+                            "precision": round(atp / (atp + afp), 3), "recall": round(atp / (atp + afn), 3)}}
 
 
 def main():
@@ -77,8 +82,8 @@ def main():
     args = ap.parse_args()
     res = {}
 
-    # (1) 리뷰 감정 분류
-    for name in ("bilstm", "kcelectra"):
+    # (1) 감정 모듈 확인
+    for name in ("kcelectra",):
         path = os.path.join(args.out, f"{name}_test.json")
         if os.path.exists(path):
             d = json.load(open(path, encoding="utf-8"))
@@ -88,20 +93,10 @@ def main():
     model = SentimentModel(os.path.join(args.out, "kcelectra"))
     rows, reviews, gold = load_gold()
 
-    # (2) 절 감정: 측면이 있고 긍정/부정이 분명한 절 (전체 정답셋)
-    target = [r for r in rows if r["gold_aspects"] and r["gold_sentiment"] in ("P", "N")]
-    ans = [r["gold_sentiment"] == "P" for r in target]
-    acc = lambda pred: round(sum(x == y for x, y in zip(pred, ans)) / len(ans), 3)
-    res["clause_sentiment"] = {
-        "n": len(target),
-        "review_label": acc([r["review_label"] == "1" for r in target]),  # 리뷰 전체 라벨을 그대로 쓰면?
-        "kcelectra_raw": acc([p >= 0.5 for p in model.positive_prob([r["clause"] for r in target])]),
-        "kcelectra_normalized": acc([p >= 0.5 for p in model.positive_prob([normalize_clause(r["clause"]) for r in target])]),
-    }
-
-    # (3) 메인 지표 — 개선 단계별
+    # (2) 메인 지표 — 개선 단계별
     res["pair"] = {
-        "1_기본": pair_eval(reviews, gold, model, split_before, 1),
+        "0_기본": pair_eval(reviews, gold, model, split_before, 1, normalize=False),
+        "1_어미정규화": pair_eval(reviews, gold, model, split_before, 1),
         "2_측면사전보강": pair_eval(reviews, gold, model, split_before, 2),
         "3_절나누기개선(최종)": pair_eval(reviews, gold, model, split_clauses, 2),
     }
