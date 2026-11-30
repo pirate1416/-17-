@@ -7,7 +7,8 @@
   V0: 현재 방식
   V1: '~고'에서 나누지 않음
   V2: '~고'와 쉼표에서 나누지 않음
-  V3: V2 + 측면이 안 잡힌 조각은 앞 조각에 붙임
+  V3: V2 + 측면이 안 잡힌 조각은 앞 조각에 붙임 (대비 지점은 넘지 않음)
+      ※ 처음 구현은 대비 어미(~데, ~지만) 너머로도 붙이는 버그가 있었고, 평가용 결과를 보다가 발견해 고침
 
 사용법
   python src/segment_eval.py texts            # 감정 판정할 조각 목록 저장 → data/segment_texts.json
@@ -24,6 +25,7 @@ _CONTRAST = ("근데", "그런데", "하지만", "그러나", "그래도", "다�
 _BASE = (r"(?<!근데)(?<!그런데)(?<=데),?\s+|(?<=데도),?\s+|(?<=지만),?\s+|(?<=으나),?\s+"
          r"|\s+(?=그런데|근데|하지만|그러나|그래도|다만|반면)|[.!?~\n]+\s*")
 _GO = r"|(?<=[가-힣]고)[,]?\s+(?!싶|있|나서|나면|말았|계시|갑니다|보니|봤)"
+_CONTRAST_END = re.compile(r"(데|데도|지만|으나)$")  # 대비 어미로 끝난 조각 뒤에는 붙이지 않는다
 SPLITS = {"V0": re.compile(_BASE + _GO + r"|,\s*"), "V1": re.compile(_BASE + r"|,\s*"),
           "V2": re.compile(_BASE), "V3": re.compile(_BASE)}
 
@@ -40,7 +42,7 @@ def segments(review, v):
     if v == "V3":  # 측면 없는 조각은 앞 조각에 붙인다 (대비 접속사로 시작하면 붙이지 않음)
         merged = []
         for s in out:
-            if merged and not tag_aspects(s, 3) and not s.startswith(_CONTRAST):
+            if merged and not tag_aspects(s, 3) and not s.startswith(_CONTRAST) and not _CONTRAST_END.search(merged[-1]):
                 merged[-1] += " " + s
             else:
                 merged.append(s)
