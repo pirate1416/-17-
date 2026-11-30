@@ -53,7 +53,7 @@ _ADD_DEMO = {
 }
 ASPECT_KEYWORDS_DEMO = {a: ws + _ADD_DEMO.get(a, []) for a, ws in ASPECT_KEYWORDS_V3.items()}
 DEMO = "demo"
-MERGE_MAX_LEN = 14  # 이 길이 이하의 짧은 절은 다음 절과 붙여서 감정을 판정한다 (개발용 리뷰로 고른 값)
+MERGE_MAX_LEN = 0  # 짧은 절 병합(실험 B)은 채택하지 않음: 대비 문장("예쁜데 / 떨어지고")의 감정을 뒤집는 부작용. 0 = 병합 끔
 
 # '다이렉트'의 '렉'처럼 다른 단어 속 키워드가 잘못 걸리는 경우를 미리 지운다
 _FALSE_HITS = re.compile(r"다이렉트|디렉터|디렉션")
@@ -148,7 +148,7 @@ class SentimentModel:
 
 
 def sentiment_inputs(clauses: list[str]) -> list[str]:
-    """감정 판정용 입력: 짧은 절은 다음 절과 붙이고, 끝 어미를 정규화한다."""
+    """감정 판정용 입력: 끝 어미를 정규화한다. (MERGE_MAX_LEN > 0이면 짧은 절을 다음 절과 붙임)"""
     out = []
     for i, c in enumerate(clauses):
         t = c + " " + clauses[i + 1] if len(c) <= MERGE_MAX_LEN and i + 1 < len(clauses) else c
