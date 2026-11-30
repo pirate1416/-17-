@@ -1,4 +1,5 @@
 __pycache__/
 *.pyc
 steam.txt
-best_model.keras
+ckpt/
+outputs/
