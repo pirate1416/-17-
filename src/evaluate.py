@@ -83,6 +83,7 @@ def main():
     # (2) 측면 태깅: 키워드 사전 v1 vs v2 (평가용 절반)
     res["aspect_v1"] = aspect_scores(test, 1)
     res["aspect_v2"] = aspect_scores(test, 2)
+    res["aspect_v3"] = aspect_scores(test, 3)
 
     # (3) 절 단위 감정: 측면이 있고 긍정/부정이 분명한 절 (전체 정답셋)
     target = [r for r in rows if r["gold_aspects"] and r["gold_sentiment"] in ("P", "N")]
@@ -107,7 +108,9 @@ def main():
 
     # (4) 메인 지표: 리뷰마다 사람이 찾은 (측면, 긍정/부정) 쌍을 시스템이 얼마나 똑같이 찾는가
     #     평가용 리뷰만, 판단 불가(U) 절은 제외. 사람이 중립(X)이라 한 절에서 시스템이 칭찬/불만을 내면 오답.
-    res["pair"] = pair_eval([r for r in test if r["gold_sentiment"] != "U"], model)
+    judgeable = [r for r in test if r["gold_sentiment"] != "U"]
+    res["pair_v2"] = pair_eval(judgeable, model, 2)
+    res["pair_v3"] = pair_eval(judgeable, model, 3)
 
     print(json.dumps({k: v for k, v in res.items() if k not in ("clause_errors",)}, ensure_ascii=False, indent=2))
     print("\n틀린 절:")

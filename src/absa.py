@@ -35,6 +35,19 @@ _ADD = {
 _REMOVE = {"스토리": ["캐릭터", "엔딩"], "가격": ["환불", "유료"], "번역": ["패치"]}
 ASPECT_KEYWORDS = {a: [w for w in ws if w not in _REMOVE.get(a, [])] + _ADD.get(a, [])
                    for a, ws in ASPECT_KEYWORDS_V1.items()}
+# v3: 사람이 만든 정답(개발용 리뷰 0~29)의 오류만 보고 보강 — 평가용 리뷰는 보지 않았다
+#     게임성 = 게임 자체의 재미·총평까지 포함한다는 라벨링 기준을 사전에 반영
+_ADD3 = {
+    "게임성": ["재미", "재밌", "재밋", "잼", "망겜", "갓겜", "명작", "플레이", "즐기", "즐겼", "게임 자체",
+             "새롭", "참신", "팀짜", "슈터", "FPS", "fps", "파쿠르", "RPG", "로그라이크", "메트로바니아", "장르"],
+    "가격": ["아까워", "지르는"],
+}
+_REMOVE3 = {"사운드": ["소리"], "가격": ["세일"]}
+ASPECT_KEYWORDS_V3 = {a: [w for w in ws if w not in _REMOVE3.get(a, [])] + _ADD3.get(a, [])
+                      for a, ws in ASPECT_KEYWORDS.items()}
+# '다이렉트'의 '렉'처럼 다른 단어 속 키워드가 잘못 걸리는 경우를 미리 지운다
+_FALSE_HITS = re.compile(r"다이렉트|디렉터|디렉션")
+
 # "8600원", "4만원" 같은 금액 표현은 정규식으로 가격에 잡는다
 _PRICE_RE = re.compile(r"\d[\d,]*\s*(만\s*)?원")
 ASPECTS = list(ASPECT_KEYWORDS)
@@ -63,11 +76,13 @@ def split_clauses(review: str) -> list[str]:
     return out
 
 
-def tag_aspects(clause: str, version: int = 2) -> list[str]:
+def tag_aspects(clause: str, version: int = 3) -> list[str]:
     """절에 걸린 측면을 모두 반환한다 (없으면 빈 리스트)."""
-    kw = ASPECT_KEYWORDS if version == 2 else ASPECT_KEYWORDS_V1
+    kw = {1: ASPECT_KEYWORDS_V1, 2: ASPECT_KEYWORDS, 3: ASPECT_KEYWORDS_V3}[version]
+    if version == 3:
+        clause = _FALSE_HITS.sub(" ", clause)
     found = [a for a, words in kw.items() if any(w in clause for w in words)]
-    if version == 2 and "가격" not in found and _PRICE_RE.search(clause):
+    if version >= 2 and "가격" not in found and _PRICE_RE.search(clause):
         found.append("가격")
     return found
 
