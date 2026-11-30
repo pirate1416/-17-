@@ -7,7 +7,7 @@ import csv
 import json
 import os
 
-from absa import ASPECTS, SentimentModel, tag_aspects
+from absa import ASPECTS, SentimentModel, normalize_clause, tag_aspects
 
 GOLD = os.path.join(os.path.dirname(__file__), "..", "data", "eval_clauses_gold.tsv")
 DEV_MAX_RID = 29  # 리뷰 0~29 = 사전 보강용(개발), 30~59 = 평가용
@@ -56,24 +56,28 @@ def main():
     # (3) 절 단위 감정: 측면이 있고 긍정/부정이 분명한 절 (전체 정답셋)
     target = [r for r in rows if r["gold_aspects"] and r["gold_sentiment"] in ("P", "N")]
     model = SentimentModel(os.path.join(args.out, "kcelectra"))
-    probs = model.positive_prob([r["clause"] for r in target])
+    raw_probs = model.positive_prob([r["clause"] for r in target])
+    probs = model.positive_prob([normalize_clause(r["clause"]) for r in target])
     gold = [r["gold_sentiment"] == "P" for r in target]
     pred = [p >= 0.5 for p in probs]
+    raw_pred = [p >= 0.5 for p in raw_probs]
     review_label = [r["review_label"] == "1" for r in target]
     acc = lambda a, b: round(sum(x == y for x, y in zip(a, b)) / len(a), 3)
     res["clause_sentiment"] = {
         "n": len(target),
-        "kcelectra_on_clause": acc(pred, gold),
+        "kcelectra_on_clause_raw": acc(raw_pred, gold),
+        "kcelectra_on_clause_normalized": acc(pred, gold),
         "review_label_as_clause": acc(review_label, gold),  # 리뷰 전체 라벨을 그대로 쓰면?
         "clauses_disagreeing_with_review": round(1 - acc(review_label, gold), 3),
     }
-    res["clause_errors"] = [{"clause": r["clause"], "gold": r["gold_sentiment"], "pos_prob": round(p, 3)}
+    res["clause_errors"] = [{"clause": r["clause"], "normalized": normalize_clause(r["clause"]),
+                             "gold": r["gold_sentiment"], "pos_prob": round(p, 3)}
                             for r, p, g in zip(target, probs, gold) if (p >= 0.5) != g]
 
     print(json.dumps({k: v for k, v in res.items() if k != "clause_errors"}, ensure_ascii=False, indent=2))
     print("\n틀린 절:")
     for e in res["clause_errors"]:
-        print(f"  [{e['gold']}] {e['pos_prob']:.2f}  {e['clause']}")
+        print(f"  [{e['gold']}] {e['pos_prob']:.2f}  {e['clause']}  →  {e['normalized']}")
     with open(os.path.join(args.out, "eval_results.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=2)
 

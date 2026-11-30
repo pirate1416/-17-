@@ -72,6 +72,34 @@ def tag_aspects(clause: str, version: int = 2) -> list[str]:
     return found
 
 
+_kiwi = None
+
+
+def normalize_clause(clause: str) -> str:
+    """절 끝의 연결어미(~는데, ~지만, ~고)를 종결어미 '다'로 바꿔 독립 문장으로 만든다.
+
+    리뷰 단위로 학습한 모델은 '~는데'로 끝나는 문장을 '뒤에 반전이 온다'로 읽어 부정 쪽으로 기운다.
+    예) '그래픽은 진짜 예쁜데' → '그래픽은 진짜 예쁘다'
+    """
+    global _kiwi
+    try:
+        from kiwipiepy import Kiwi
+    except ImportError:
+        return clause
+    if _kiwi is None:
+        _kiwi = Kiwi()
+    toks = _kiwi.tokenize(clause)
+    i = len(toks) - 1
+    while i >= 0 and toks[i].tag.startswith("S"):  # 끝의 문장부호·기호는 건너뛴다
+        i -= 1
+    if i < 1 or toks[i].tag != "EC":
+        return clause
+    try:
+        return _kiwi.join([(t.form, t.tag) for t in toks[:i]] + [("다", "EF")])
+    except Exception:
+        return clause
+
+
 class SentimentModel:
     """파인튜닝한 KcELECTRA로 문장/절의 긍정 확률을 낸다."""
 
@@ -99,19 +127,19 @@ def analyze_review(review: str, model: SentimentModel) -> list[dict]:
     clauses = split_clauses(review)
     if not clauses:
         return []
-    probs = model.positive_prob(clauses)
+    probs = model.positive_prob([normalize_clause(c) for c in clauses])
     return [{"clause": c, "aspects": tag_aspects(c), "positive_prob": round(p, 3),
              "sentiment": "긍정" if p >= 0.5 else "부정"} for c, p in zip(clauses, probs)]
 
 
 def aggregate(reviews: list[str], model: SentimentModel) -> dict:
     """여러 리뷰 → 측면별 {언급 수, 긍정 수, 긍정 비율}"""
-    clauses, owners = [], []
+    clauses = []
     for r in reviews:
         for c in split_clauses(r):
             if tag_aspects(c):
                 clauses.append(c)
-    probs = model.positive_prob(clauses) if clauses else []
+    probs = model.positive_prob([normalize_clause(c) for c in clauses]) if clauses else []
     stat = defaultdict(lambda: {"mentions": 0, "positive": 0})
     for c, p in zip(clauses, probs):
         for a in tag_aspects(c):
